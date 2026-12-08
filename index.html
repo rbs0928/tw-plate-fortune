@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台灣車牌吉凶鑑定所｜81數理 × 四碼相加雙重分析</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@600;700&family=Oswald:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-seal" aria-hidden="true">吉</div>
+        <div>
+          <h1 class="brand-title">台灣車牌吉凶鑑定所</h1>
+          <p class="brand-subtitle">81 數理（除以 80 取餘數）× 四碼數字相加雙重判別</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <label class="rule-toggle" title="當車牌數字剛好能被 80 整除（餘數為 0）時，不同命理流派有對應第 80 數或第 81 數兩種說法">
+          <input type="checkbox" id="zeroAs81Toggle" />
+          <span>整除（餘數 0）視為 <strong id="zeroRuleLabel">第 80 數（吉帶凶）</strong></span>
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <nav class="main-nav" aria-label="功能切換">
+    <div class="nav-tabs" role="tablist">
+      <button type="button" class="nav-tab active" role="tab" aria-selected="true" data-tab="single">
+        單筆查詢
+      </button>
+      <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="batch">
+        批次選號篩選
+        <span class="tab-badge">監理站好用</span>
+      </button>
+      <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="reference">
+        吉凶對照表
+      </button>
+    </div>
+  </nav>
+
+  <main class="container">
+    <!-- =========================================================
+         TAB 1: 單筆查詢
+         ========================================================= -->
+    <section id="tab-single" class="tab-panel active" role="tabpanel">
+      <div class="single-grid">
+        <!-- 左側：車牌預覽與輸入 -->
+        <div class="card">
+          <h2 class="card-title">輸入車牌號碼</h2>
+          <p class="card-desc">支援台灣新式七碼（如 BQA-8888）、電動車（EAA-1688）、舊式六碼（AB-1234 / 1234-AB）或純四位數字。</p>
+
+          <div class="plate-stage">
+            <div id="platePreview" class="tw-plate plate-private" aria-live="polite">
+              <div class="plate-ev-banner">電動車</div>
+              <div id="plateChars" class="plate-chars">
+                <span>BQA</span><span class="plate-hyphen">-</span><span>8888</span>
+              </div>
+              <div class="plate-subtag">RENTAL CAR</div>
+            </div>
+
+            <div class="plate-style-switcher" role="group" aria-label="車牌樣式預覽">
+              <button type="button" class="style-pill active" data-style="private">自用小客車</button>
+              <button type="button" class="style-pill" data-style="electric">電動車</button>
+              <button type="button" class="style-pill" data-style="taxi">營業車／計程車</button>
+              <button type="button" class="style-pill" data-style="rental">租賃車</button>
+            </div>
+          </div>
+
+          <form id="singleForm" class="search-form" novalidate>
+            <input
+              id="plateInput"
+              class="plate-input"
+              type="text"
+              value="BQA-8888"
+              placeholder="例如：BQA-8888 或 1688"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="12"
+              aria-label="車牌號碼"
+            />
+            <button type="submit" class="btn btn-primary">立即鑑定</button>
+          </form>
+
+          <div id="singleError" class="error-banner" role="alert"></div>
+
+          <div class="quick-examples">
+            <span>熱門範例：</span>
+            <button type="button" class="chip-btn" data-sample="BQA-8888">BQA-8888</button>
+            <button type="button" class="chip-btn" data-sample="EAA-1688">EAA-1688</button>
+            <button type="button" class="chip-btn" data-sample="ABC-5981">ABC-5981</button>
+            <button type="button" class="chip-btn" data-sample="RAA-3165">RAA-3165</button>
+            <button type="button" class="chip-btn" data-sample="TAA-1234">TAA-1234</button>
+            <button type="button" class="chip-btn" data-sample="AB-1600">AB-1600</button>
+          </div>
+
+          <div id="historySection" class="history-section" hidden>
+            <div class="history-header">
+              <span>最近查詢紀錄</span>
+              <button type="button" id="clearHistoryBtn" class="link-btn">清除紀錄</button>
+            </div>
+            <div id="historyChips" class="history-chips"></div>
+          </div>
+        </div>
+
+        <!-- 右側：雙重鑑定結果 -->
+        <div class="card verdict-card" id="singleResultCard">
+          <div id="verdictHero" class="verdict-hero verdict-double-great">
+            <div>
+              <div class="verdict-label-row">
+                <h2 id="verdictTitle" class="verdict-title">雙料大吉</h2>
+                <span id="verdictScore" class="verdict-score">綜合 100 分</span>
+              </div>
+              <p id="verdictSummary" class="verdict-summary"></p>
+              <div id="verdictNotice"></div>
+            </div>
+            <div id="fortuneSeal" class="fortune-seal">雙大吉</div>
+          </div>
+
+          <!-- 演算法 1: 81 數理 -->
+          <div class="method-card">
+            <div class="method-header">
+              <span class="method-name">演算法一｜81 數理吉凶（除以 80 取餘數）</span>
+              <span id="m81Badge" class="tier-badge tier-great">大吉</span>
+            </div>
+            <div class="method-result-row">
+              <div id="m81Num" class="method-num-circle tier-great">8</div>
+              <div class="method-meta">
+                <h4 id="m81Title">八卦之數</h4>
+                <p id="m81Summary"></p>
+              </div>
+            </div>
+            <div id="m81Formula" class="formula-box"></div>
+            <p id="m81Advice" class="method-advice"></p>
+          </div>
+
+          <!-- 演算法 2: 四碼數字相加 -->
+          <div class="method-card">
+            <div class="method-header">
+              <span class="method-name">演算法二｜四碼數字相加對照（1–36 數表）</span>
+              <span id="mSumBadge" class="tier-badge tier-great">大吉</span>
+            </div>
+            <div class="method-result-row">
+              <div id="mSumNum" class="method-num-circle tier-great">32</div>
+              <div class="method-meta">
+                <h4 id="mSumTitle">寶馬迎客</h4>
+                <p id="mSumSummary"></p>
+              </div>
+            </div>
+            <div id="mSumFormula" class="formula-box"></div>
+            <p id="mSumAdvice" class="method-advice"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         TAB 2: 批次選號篩選（監理服務網）
+         ========================================================= -->
+    <section id="tab-batch" class="tab-panel" role="tabpanel">
+      <div class="batch-layout">
+        <div class="card">
+          <h2 class="card-title">批次貼上篩選（監理服務網選號清單）</h2>
+          <p class="card-desc">直接從監理服務網選號網頁複製整段文字貼上即可，系統會自動忽略金額（如 $2,000）與日期，擷取所有車牌號碼並依雙重吉凶排序。</p>
+
+          <textarea
+            id="batchInput"
+            class="batch-textarea"
+            placeholder="請貼上車牌號碼清單，每行一筆或以空白／逗號分隔，例如：&#10;BQA-8888  $6,000&#10;BQA-1688  $2,000&#10;EAA-3165  $2,000&#10;5678, 5981, 6689"
+            aria-label="批次車牌清單"
+          ></textarea>
+
+          <div class="batch-actions">
+            <div class="batch-action-group">
+              <button type="button" id="runBatchBtn" class="btn btn-primary">開始批次分析</button>
+              <button type="button" id="loadSampleBtn" class="btn btn-secondary">載入監理站範例清單</button>
+              <button type="button" id="clearBatchBtn" class="btn btn-secondary">清空</button>
+            </div>
+            <div class="batch-action-group">
+              <button type="button" id="copyLuckyBtn" class="btn btn-secondary btn-sm" disabled>複製目前篩選車牌</button>
+              <button type="button" id="exportCsvBtn" class="btn btn-secondary btn-sm" disabled>匯出 CSV</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="batchKpiGrid" class="kpi-grid" hidden>
+          <div class="kpi-card">
+            <div class="kpi-label">解析車牌總數</div>
+            <div id="kpiTotal" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card kpi-great">
+            <div class="kpi-label">雙重皆吉（強力推薦）</div>
+            <div id="kpiDoubleLucky" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card kpi-good">
+            <div class="kpi-label">至少一法為吉</div>
+            <div id="kpiAnyLucky" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card kpi-bad">
+            <div class="kpi-label">雙重皆凶（建議避開）</div>
+            <div id="kpiDoubleBad" class="kpi-value">0</div>
+          </div>
+        </div>
+
+        <div id="batchResultCard" class="card" hidden>
+          <div class="filter-toolbar">
+            <div class="filter-pills" id="batchFilterPills">
+              <button type="button" class="filter-pill active" data-filter="all">全部</button>
+              <button type="button" class="filter-pill" data-filter="double-lucky">雙重皆吉</button>
+              <button type="button" class="filter-pill" data-filter="81-lucky">81 數理為吉</button>
+              <button type="button" class="filter-pill" data-filter="sum-lucky">四碼相加為吉</button>
+              <button type="button" class="filter-pill" data-filter="no-bad">排除任何凶數</button>
+            </div>
+
+            <div class="filter-right">
+              <label class="checkbox-pill">
+                <input type="checkbox" id="excludeFourCheck" />
+                <span>不含數字 4</span>
+              </label>
+
+              <input
+                type="text"
+                id="excludeDigitsInput"
+                class="text-input-sm"
+                placeholder="排除數字(如 47)"
+                title="輸入任何想避開的數字，例如 47 會排除含 4 或 7 的車牌"
+                aria-label="自訂排除數字"
+              />
+
+              <select id="batchSortSelect" class="select-input" aria-label="排序方式">
+                <option value="score-desc">排序：綜合推薦度（高→低）</option>
+                <option value="m81-desc">排序：81 數理評分（高→低）</option>
+                <option value="sum-desc">排序：四碼相加評分（高→低）</option>
+                <option value="plate-asc">排序：車牌號碼（A→Z）</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>車牌號碼（點擊檢視）</th>
+                  <th>綜合評定</th>
+                  <th>81 數理（÷80 餘數）</th>
+                  <th>四碼數字相加</th>
+                  <th>綜合評分</th>
+                </tr>
+              </thead>
+              <tbody id="batchTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         TAB 3: 吉凶對照表速查
+         ========================================================= -->
+    <section id="tab-reference" class="tab-panel" role="tabpanel">
+      <div class="card">
+        <h2 class="card-title">吉凶數理完整對照表（依掃描檔案建置）</h2>
+        <p class="card-desc">完整收錄掃描檔案中「一畫～八十一畫」原文詩籤與評級（吉、吉帶凶、凶帶吉、凶）；標示紅色 ✕ 者為原檔劃叉標記項目。</p>
+
+        <div class="ref-switcher">
+          <div class="filter-pills" id="refTableSwitch">
+            <button type="button" class="filter-pill active" data-reftable="81">81 數理對照表（1–81）</button>
+            <button type="button" class="filter-pill" data-reftable="36">四碼相加對照表（1–36）</button>
+          </div>
+
+          <div class="filter-right">
+            <div class="filter-pills" id="refTierFilter">
+              <button type="button" class="filter-pill active" data-tier="all">全部</button>
+              <button type="button" class="filter-pill" data-tier="ji">吉</button>
+              <button type="button" class="filter-pill" data-tier="ji_xiong">吉帶凶</button>
+              <button type="button" class="filter-pill" data-tier="xiong_ji">凶帶吉</button>
+              <button type="button" class="filter-pill" data-tier="xiong">凶</button>
+            </div>
+
+            <input
+              type="search"
+              id="refSearchInput"
+              class="text-input-sm"
+              placeholder="搜尋數字或關鍵字"
+              aria-label="搜尋對照表"
+            />
+          </div>
+        </div>
+
+        <div id="refGrid" class="ref-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>本工具依據您提供之「八十一畫吉凶對照表」掃描檔案製作，支援「81 數理（除以 80 取餘數）」與「四碼數字相加」雙重判別（註：原檔第 2 頁漏印六十九畫，已依同版本傳統八十一數理補齊為「凶」）。僅供選號參考，行車平安首重遵守交通規則與專注駕駛。</p>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="data.js"></script>
+  <script src="calculator.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
