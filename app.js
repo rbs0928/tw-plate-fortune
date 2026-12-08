@@ -6,6 +6,7 @@
 
   const { TIER_META, NUMEROLOGY_81, DIGIT_SUM_36, SAMPLE_BATCH_TEXT } = window.PlateData;
   const Calc = window.PlateCalculator;
+  const Ocr = window.PlateOcr;
 
   const STORAGE_KEYS = {
     HISTORY: 'tw_plate_fortune_history_v1',
@@ -19,6 +20,11 @@
     currentStyle: 'private',
     lastSinglePlate: 'BQA-8888',
     history: [],
+    ocrFiles: [],
+    ocrFilter: 'all',
+    ocrExcludeFour: false,
+    ocrBusy: false,
+    ocrNextId: 1,
     batchRawResults: [],
     batchFilter: 'all',
     batchExcludeFour: false,
@@ -70,9 +76,36 @@
     mSumFormula: document.getElementById('mSumFormula'),
     mSumAdvice: document.getElementById('mSumAdvice'),
 
+    // 相片／檔案 OCR 辨識
+    ocrDropzone: document.getElementById('ocrDropzone'),
+    ocrPickBtn: document.getElementById('ocrPickBtn'),
+    ocrCameraBtn: document.getElementById('ocrCameraBtn'),
+    ocrFileInput: document.getElementById('ocrFileInput'),
+    ocrCameraInput: document.getElementById('ocrCameraInput'),
+    ocrEnhancedToggle: document.getElementById('ocrEnhancedToggle'),
+    ocrClearAllBtn: document.getElementById('ocrClearAllBtn'),
+    ocrProgressBox: document.getElementById('ocrProgressBox'),
+    ocrProgressText: document.getElementById('ocrProgressText'),
+    ocrProgressPct: document.getElementById('ocrProgressPct'),
+    ocrProgressFill: document.getElementById('ocrProgressFill'),
+    ocrFileSection: document.getElementById('ocrFileSection'),
+    ocrFileList: document.getElementById('ocrFileList'),
+    ocrKpiGrid: document.getElementById('ocrKpiGrid'),
+    ocrKpiTotal: document.getElementById('ocrKpiTotal'),
+    ocrKpiDoubleLucky: document.getElementById('ocrKpiDoubleLucky'),
+    ocrKpiAnyLucky: document.getElementById('ocrKpiAnyLucky'),
+    ocrKpiDoubleBad: document.getElementById('ocrKpiDoubleBad'),
+    ocrResultsCard: document.getElementById('ocrResultsCard'),
+    ocrFilterPills: document.querySelectorAll('#ocrFilterPills .filter-pill'),
+    ocrExcludeFourCheck: document.getElementById('ocrExcludeFourCheck'),
+    ocrSendToBatchBtn: document.getElementById('ocrSendToBatchBtn'),
+    ocrCopyBtn: document.getElementById('ocrCopyBtn'),
+    ocrTableBody: document.getElementById('ocrTableBody'),
+
     // 批次篩選
     batchInput: document.getElementById('batchInput'),
     runBatchBtn: document.getElementById('runBatchBtn'),
+    jumpToOcrBtn: document.getElementById('jumpToOcrBtn'),
     loadSampleBtn: document.getElementById('loadSampleBtn'),
     clearBatchBtn: document.getElementById('clearBatchBtn'),
     copyLuckyBtn: document.getElementById('copyLuckyBtn'),
@@ -279,7 +312,300 @@
   }
 
   /* =========================================================================
-     TAB 2: 批次篩選渲染與匯出
+     TAB 2: 相片／檔案 OCR 自動辨識
+     ========================================================================= */
+  function setOcrProgress(visible, text = '', percent = 0) {
+    el.ocrProgressBox.hidden = !visible;
+    if (visible) {
+      const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+      el.ocrProgressText.textContent = text;
+      el.ocrProgressPct.textContent = `${clamped}%`;
+      el.ocrProgressFill.style.width = `${clamped}%`;
+    }
+  }
+
+  function getAggregatedOcrPlates() {
+    const map = new Map();
+    for (const fileEntry of state.ocrFiles) {
+      for (const plate of fileEntry.plates) {
+        if (!map.has(plate)) {
+          map.set(plate, new Set());
+        }
+        map.get(plate).add(fileEntry.fileName);
+      }
+    }
+
+    const opts = getCalcOptions();
+    const list = [];
+    for (const [plate, sources] of map.entries()) {
+      const evaluated = Calc.evaluatePlate(plate, opts);
+      if (evaluated.valid) {
+        list.push({
+          ...evaluated,
+          sources: Array.from(sources)
+        });
+      }
+    }
+
+    return list.sort(
+      (a, b) =>
+        b.combined.score - a.combined.score ||
+        b.method81.score - a.method81.score ||
+        a.plate.normalized.localeCompare(b.plate.normalized)
+    );
+  }
+
+  function getFilteredOcrResults(allList) {
+    return allList.filter((item) => {
+      if (state.ocrExcludeFour && item.hasFour) return false;
+      if (state.ocrFilter === 'double-lucky') return item.combined.isDoubleLucky;
+      if (state.ocrFilter === 'no-bad') {
+        return item.method81.tier !== 'xiong' && item.methodSum.tier !== 'xiong';
+      }
+      return true;
+    });
+  }
+
+  function getVerdictBadgeClass(combined) {
+    if (combined.isDoubleLucky) return 'tier-ji';
+    if (combined.category === 'ji-mixed') return 'tier-good';
+    if (combined.category === 'double-bad') return 'tier-xiong';
+    if (combined.category === 'mixed-bad') return 'tier-xiong-ji';
+    return 'tier-ji-xiong';
+  }
+
+  function renderOcrView() {
+    const hasFiles = state.ocrFiles.length > 0;
+    el.ocrClearAllBtn.hidden = !hasFiles;
+    el.ocrFileSection.hidden = !hasFiles;
+
+    if (!hasFiles) {
+      el.ocrKpiGrid.hidden = true;
+      el.ocrResultsCard.hidden = true;
+      el.ocrFileList.innerHTML = '';
+      el.ocrTableBody.innerHTML = '';
+      return;
+    }
+
+    const opts = getCalcOptions();
+
+    // 1. 渲染每個已匯入檔案的預覽卡片
+    el.ocrFileList.innerHTML = state.ocrFiles
+      .map((entry) => {
+        const thumbHtml = entry.thumbnail
+          ? `<img class="ocr-thumb" src="${entry.thumbnail}" alt="${escapeHtml(entry.fileName)}" />`
+          : `<div class="ocr-thumb-placeholder">${entry.fileType === 'pdf' ? 'PDF' : 'TXT'}</div>`;
+
+        const chipsHtml = entry.plates.length
+          ? `<div class="ocr-chip-list">${entry.plates
+              .map((plate) => {
+                const ev = Calc.evaluatePlate(plate, opts);
+                const luckyCls = ev.valid && ev.combined.isDoubleLucky ? 'chip-double-ji' : '';
+                return `
+                  <span class="ocr-plate-chip ${luckyCls}">
+                    <span>${escapeHtml(plate)}</span>
+                    <button type="button" data-ocr-del-plate="${escapeHtml(plate)}" data-ocr-file-id="${entry.id}" title="移除此車牌" aria-label="移除 ${escapeHtml(plate)}">×</button>
+                  </span>
+                `;
+              })
+              .join('')}</div>`
+          : '';
+
+        const noteText = entry.error || entry.note || '';
+        const noteHtml = noteText ? `<p class="ocr-file-note">${escapeHtml(noteText)}</p>` : '';
+
+        const rawHtml = entry.rawText
+          ? `<details class="ocr-raw-details"><summary>查看原始辨識文字</summary><pre>${escapeHtml(entry.rawText.slice(0, 1500))}</pre></details>`
+          : '';
+
+        return `
+          <article class="ocr-file-card">
+            <div class="ocr-file-top">
+              ${thumbHtml}
+              <div class="ocr-file-meta">
+                <div class="ocr-file-name">${escapeHtml(entry.fileName)}</div>
+                <div class="ocr-file-count">辨識出 <strong>${entry.plates.length}</strong> 組車牌</div>
+              </div>
+              <button type="button" class="ocr-file-remove" data-ocr-del-file="${entry.id}" title="移除此檔案" aria-label="移除檔案">×</button>
+            </div>
+            ${chipsHtml}
+            ${noteHtml}
+            ${rawHtml}
+          </article>
+        `;
+      })
+      .join('');
+
+    // 2. 彙整去重後自動判別所有車牌吉凶
+    const allEvaluated = getAggregatedOcrPlates();
+    if (!allEvaluated.length) {
+      el.ocrKpiGrid.hidden = true;
+      el.ocrResultsCard.hidden = true;
+      return;
+    }
+
+    el.ocrKpiTotal.textContent = String(allEvaluated.length);
+    el.ocrKpiDoubleLucky.textContent = String(allEvaluated.filter((x) => x.combined.isDoubleLucky).length);
+    el.ocrKpiAnyLucky.textContent = String(allEvaluated.filter((x) => x.method81.isLucky || x.methodSum.isLucky).length);
+    el.ocrKpiDoubleBad.textContent = String(allEvaluated.filter((x) => x.combined.category === 'double-bad').length);
+    el.ocrKpiGrid.hidden = false;
+    el.ocrResultsCard.hidden = false;
+
+    const filtered = getFilteredOcrResults(allEvaluated);
+    if (!filtered.length) {
+      el.ocrTableBody.innerHTML = `
+        <tr>
+          <td colspan="6" class="empty-state">目前篩選條件下沒有符合的辨識車牌，請調整上方篩選條件。</td>
+        </tr>
+      `;
+      return;
+    }
+
+    el.ocrTableBody.innerHTML = filtered
+      .map((item, idx) => {
+        const miniStyle =
+          item.plate.detectedStyle === 'electric'
+            ? 'mini-electric'
+            : item.plate.detectedStyle === 'taxi'
+            ? 'mini-taxi'
+            : '';
+        const verdictClass = getVerdictBadgeClass(item.combined);
+        return `
+          <tr>
+            <td>${idx + 1}</td>
+            <td>
+              <button type="button" class="plate-mini ${miniStyle}" data-inspect="${escapeHtml(item.plate.normalized)}" title="點擊前往單筆詳細檢視">
+                ${escapeHtml(item.plate.normalized)}
+              </button>
+            </td>
+            <td>
+              <span class="tier-badge ${verdictClass}">${escapeHtml(item.combined.label)}</span>
+              ${item.hasFour ? '<span class="cell-sub">含數字 4</span>' : ''}
+            </td>
+            <td>
+              <span class="tier-badge ${item.method81.badgeClass}">${escapeHtml(item.method81.level)}</span>
+              <span class="cell-sub">第 ${item.method81.resultNum} 數・${escapeHtml(item.method81.title)}</span>
+            </td>
+            <td>
+              <span class="tier-badge ${item.methodSum.badgeClass}">${escapeHtml(item.methodSum.level)}</span>
+              <span class="cell-sub">總和 ${item.methodSum.resultNum}・${escapeHtml(item.methodSum.title)}</span>
+            </td>
+            <td><span class="cell-sub" style="margin-top:0;">${escapeHtml(item.sources.join('、'))}</span></td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+
+  async function handleOcrFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    if (state.ocrBusy) {
+      showToast('正在辨識前一批檔案，請稍候完成後再匯入。');
+      return;
+    }
+
+    state.ocrBusy = true;
+    const enhancedMode = Boolean(el.ocrEnhancedToggle.checked);
+    let newlyFound = 0;
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const prefix = `(${i + 1}/${files.length}) ${file.name}`;
+        setOcrProgress(true, `準備辨識 ${prefix}...`, Math.round((i / files.length) * 100));
+
+        try {
+          const res = await Ocr.processFile(file, {
+            enhancedMode,
+            onProgress: ({ stage, percent }) => {
+              const overall = ((i + (percent || 0) / 100) / files.length) * 100;
+              setOcrProgress(true, `${prefix} — ${stage}`, overall);
+            }
+          });
+          newlyFound += res.plates.length;
+          state.ocrFiles.unshift({
+            id: state.ocrNextId++,
+            ...res,
+            error: ''
+          });
+        } catch (err) {
+          state.ocrFiles.unshift({
+            id: state.ocrNextId++,
+            fileName: file.name,
+            fileType: 'unknown',
+            thumbnail: '',
+            plates: [],
+            rawText: '',
+            note: '',
+            error: err && err.message ? err.message : '檔案處理失敗'
+          });
+        }
+
+        renderOcrView();
+      }
+
+      setOcrProgress(true, '全部辨識完成！', 100);
+      setTimeout(() => setOcrProgress(false), 900);
+
+      if (newlyFound > 0) {
+        showToast(`辨識完成！本次共偵測到 ${newlyFound} 組車牌號碼`);
+      } else {
+        showToast('已完成掃描，但未辨識到車牌；可嘗試勾選「實景照片強化掃描」再試。');
+      }
+    } finally {
+      state.ocrBusy = false;
+      el.ocrFileInput.value = '';
+      el.ocrCameraInput.value = '';
+    }
+  }
+
+  function inspectPlateInSingle(plate) {
+    state.manualPlateStyle = null;
+    el.plateInput.value = plate;
+    runSingleEvaluation(plate, { addToHistory: true });
+    switchTab('single');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function copyOcrResults() {
+    const rows = getFilteredOcrResults(getAggregatedOcrPlates());
+    if (!rows.length) return;
+    const text = rows
+      .map(
+        (r) =>
+          `${r.plate.normalized}（${r.combined.label}｜81數理:${r.method81.resultNum}${r.method81.level}｜四碼和:${r.methodSum.resultNum}${r.methodSum.level}）`
+      )
+      .join('\n');
+
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const tmp = document.createElement('textarea');
+        tmp.value = text;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        document.body.removeChild(tmp);
+      }
+      showToast(`已複製 ${rows.length} 筆辨識結果到剪貼簿`);
+    } catch (_) {
+      showToast('複製失敗，請改用「送入批次篩選／匯出 CSV」');
+    }
+  }
+
+  function sendOcrToBatch() {
+    const all = getAggregatedOcrPlates();
+    if (!all.length) return;
+    el.batchInput.value = all.map((x) => x.plate.normalized).join('\n');
+    runBatchAnalysis();
+    switchTab('batch');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  /* =========================================================================
+     TAB 3: 批次篩選渲染與匯出
      ========================================================================= */
   function getFilteredBatchResults() {
     const customExcluded = state.batchExcludeDigits.replace(/\D/g, '').split('');
@@ -576,6 +902,9 @@
       } catch (_) {}
 
       runSingleEvaluation(state.lastSinglePlate, { addToHistory: false });
+      if (state.ocrFiles.length > 0) {
+        renderOcrView();
+      }
       if (el.batchInput.value.trim() && state.batchRawResults.length > 0) {
         state.batchRawResults = Calc.evaluateBatch(el.batchInput.value, getCalcOptions());
         renderBatchView();
@@ -639,8 +968,144 @@
       showToast('已清除最近查詢紀錄');
     });
 
+    // 相片／檔案 OCR 匯入與互動
+    el.ocrPickBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      el.ocrFileInput.click();
+    });
+
+    el.ocrCameraBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      el.ocrCameraInput.click();
+    });
+
+    el.ocrDropzone.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      el.ocrFileInput.click();
+    });
+
+    el.ocrDropzone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        el.ocrFileInput.click();
+      }
+    });
+
+    el.ocrFileInput.addEventListener('change', () => {
+      if (el.ocrFileInput.files && el.ocrFileInput.files.length) {
+        handleOcrFiles(el.ocrFileInput.files);
+      }
+    });
+
+    el.ocrCameraInput.addEventListener('change', () => {
+      if (el.ocrCameraInput.files && el.ocrCameraInput.files.length) {
+        handleOcrFiles(el.ocrCameraInput.files);
+      }
+    });
+
+    ['dragenter', 'dragover'].forEach((evt) => {
+      el.ocrDropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        el.ocrDropzone.classList.add('drag-over');
+      });
+    });
+
+    ['dragleave', 'drop'].forEach((evt) => {
+      el.ocrDropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        el.ocrDropzone.classList.remove('drag-over');
+      });
+    });
+
+    el.ocrDropzone.addEventListener('drop', (e) => {
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length) {
+        handleOcrFiles(files);
+      }
+    });
+
+    // 支援 Ctrl+V 直接貼上截圖進行 OCR 辨識
+    window.addEventListener('paste', (e) => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      const imageFiles = [];
+      for (const item of items) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+            const namedFile = new File(
+              [blob],
+              `剪貼簿截圖_${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.${ext}`,
+              { type: blob.type }
+            );
+            imageFiles.push(namedFile);
+          }
+        }
+      }
+      if (imageFiles.length > 0) {
+        e.preventDefault();
+        switchTab('ocr');
+        handleOcrFiles(imageFiles);
+      }
+    });
+
+    el.ocrClearAllBtn.addEventListener('click', () => {
+      state.ocrFiles = [];
+      renderOcrView();
+      showToast('已清空全部辨識結果');
+    });
+
+    el.ocrFileList.addEventListener('click', (e) => {
+      const delPlateBtn = e.target.closest('[data-ocr-del-plate]');
+      if (delPlateBtn) {
+        const fileId = Number(delPlateBtn.dataset.ocrFileId);
+        const plate = delPlateBtn.dataset.ocrDelPlate;
+        const targetFile = state.ocrFiles.find((f) => f.id === fileId);
+        if (targetFile) {
+          targetFile.plates = targetFile.plates.filter((p) => p !== plate);
+          renderOcrView();
+        }
+        return;
+      }
+
+      const delFileBtn = e.target.closest('[data-ocr-del-file]');
+      if (delFileBtn) {
+        const fileId = Number(delFileBtn.dataset.ocrDelFile);
+        state.ocrFiles = state.ocrFiles.filter((f) => f.id !== fileId);
+        renderOcrView();
+      }
+    });
+
+    el.ocrFilterPills.forEach((pill) => {
+      pill.addEventListener('click', () => {
+        state.ocrFilter = pill.dataset.ocrfilter;
+        el.ocrFilterPills.forEach((p) => p.classList.toggle('active', p === pill));
+        renderOcrView();
+      });
+    });
+
+    el.ocrExcludeFourCheck.addEventListener('change', () => {
+      state.ocrExcludeFour = el.ocrExcludeFourCheck.checked;
+      renderOcrView();
+    });
+
+    el.ocrSendToBatchBtn.addEventListener('click', sendOcrToBatch);
+    el.ocrCopyBtn.addEventListener('click', copyOcrResults);
+
+    el.ocrTableBody.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-inspect]');
+      if (!btn) return;
+      inspectPlateInSingle(btn.dataset.inspect);
+    });
+
     // 批次篩選操作
     el.runBatchBtn.addEventListener('click', runBatchAnalysis);
+
+    el.jumpToOcrBtn.addEventListener('click', () => {
+      switchTab('ocr');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
 
     el.loadSampleBtn.addEventListener('click', () => {
       el.batchInput.value = SAMPLE_BATCH_TEXT;
@@ -683,12 +1148,7 @@
     el.batchTableBody.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-inspect]');
       if (!btn) return;
-      const plate = btn.dataset.inspect;
-      state.manualPlateStyle = null;
-      el.plateInput.value = plate;
-      runSingleEvaluation(plate, { addToHistory: true });
-      switchTab('single');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      inspectPlateInSingle(btn.dataset.inspect);
     });
 
     // 對照表切換與搜尋

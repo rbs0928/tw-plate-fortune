@@ -34,6 +34,10 @@
       <button type="button" class="nav-tab active" role="tab" aria-selected="true" data-tab="single">
         單筆查詢
       </button>
+      <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="ocr">
+        相片／檔案辨識
+        <span class="tab-badge">自動掃描</span>
+      </button>
       <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="batch">
         批次選號篩選
         <span class="tab-badge">監理站好用</span>
@@ -160,7 +164,145 @@
     </section>
 
     <!-- =========================================================
-         TAB 2: 批次選號篩選（監理服務網）
+         TAB 2: 相片／檔案自動辨識（OCR）
+         ========================================================= -->
+    <section id="tab-ocr" class="tab-panel" role="tabpanel">
+      <div class="batch-layout">
+        <div class="card">
+          <h2 class="card-title">匯入相片或檔案自動辨識車牌</h2>
+          <p class="card-desc">
+            支援一次匯入多張車牌相片、監理站選號截圖、PDF 檔案（含掃描檔）或 TXT／CSV 清單；系統將在您的裝置本地端自動辨識所有車牌號碼並立即判別吉凶，照片絕不上傳外部伺服器。
+          </p>
+
+          <div id="ocrDropzone" class="ocr-dropzone" tabindex="0" role="button" aria-label="拖曳或點擊匯入相片與檔案">
+            <div class="ocr-drop-icon" aria-hidden="true">
+              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+            </div>
+            <div class="ocr-drop-title">拖曳相片／檔案到此處，或點擊選擇檔案</div>
+            <div class="ocr-drop-sub">亦可直接在頁面按 <strong>Ctrl + V</strong> 貼上螢幕截圖</div>
+
+            <div class="ocr-drop-actions">
+              <button type="button" id="ocrPickBtn" class="btn btn-primary">選擇相片／檔案（可多選）</button>
+              <button type="button" id="ocrCameraBtn" class="btn btn-secondary">手機直接拍照</button>
+            </div>
+
+            <div class="ocr-format-tags">
+              <span>JPG / PNG / WEBP</span>
+              <span>PDF（文字／掃描皆可）</span>
+              <span>TXT / CSV</span>
+              <span>100% 本地端隱私運算</span>
+            </div>
+
+            <input
+              type="file"
+              id="ocrFileInput"
+              accept="image/*,.pdf,.txt,.csv,.tsv"
+              multiple
+              hidden
+            />
+            <input
+              type="file"
+              id="ocrCameraInput"
+              accept="image/*"
+              capture="environment"
+              hidden
+            />
+          </div>
+
+          <div class="ocr-options-bar">
+            <label class="checkbox-pill" title="針對實拍車尾、反光或陰影照片額外執行高對比黑白二次掃描，提高辨識率">
+              <input type="checkbox" id="ocrEnhancedToggle" />
+              <span>實景照片強化掃描（車尾實拍／低對比照片建議勾選）</span>
+            </label>
+
+            <button type="button" id="ocrClearAllBtn" class="btn btn-secondary btn-sm" hidden>清空全部辨識結果</button>
+          </div>
+
+          <div id="ocrProgressBox" class="ocr-progress-box" hidden>
+            <div class="ocr-progress-head">
+              <span id="ocrProgressText">準備辨識...</span>
+              <strong id="ocrProgressPct">0%</strong>
+            </div>
+            <div class="ocr-progress-track">
+              <div id="ocrProgressFill" class="ocr-progress-fill" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 各檔案預覽與擷取明細 -->
+        <div id="ocrFileSection" class="card" hidden>
+          <div class="ocr-section-head">
+            <div>
+              <h3 class="card-title">已匯入檔案與辨識明細</h3>
+              <p class="card-desc" style="margin-bottom: 0;">可點擊車牌旁的「×」移除誤判項目，或展開原始 OCR 文字核對；下方將同步自動評定吉凶。</p>
+            </div>
+          </div>
+          <div id="ocrFileList" class="ocr-file-grid"></div>
+        </div>
+
+        <!-- 整合後的自動吉凶判定結果 -->
+        <div id="ocrKpiGrid" class="kpi-grid" hidden>
+          <div class="kpi-card">
+            <div class="kpi-label">辨識車牌總數（去重）</div>
+            <div id="ocrKpiTotal" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card kpi-great">
+            <div class="kpi-label">雙重皆吉（強力推薦）</div>
+            <div id="ocrKpiDoubleLucky" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card kpi-good">
+            <div class="kpi-label">至少一法為吉</div>
+            <div id="ocrKpiAnyLucky" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card kpi-bad">
+            <div class="kpi-label">雙重皆凶（建議避開）</div>
+            <div id="ocrKpiDoubleBad" class="kpi-value">0</div>
+          </div>
+        </div>
+
+        <div id="ocrResultsCard" class="card" hidden>
+          <div class="filter-toolbar">
+            <div class="filter-pills" id="ocrFilterPills">
+              <button type="button" class="filter-pill active" data-ocrfilter="all">全部辨識結果</button>
+              <button type="button" class="filter-pill" data-ocrfilter="double-lucky">僅看雙重皆吉</button>
+              <button type="button" class="filter-pill" data-ocrfilter="no-bad">排除純凶</button>
+            </div>
+
+            <div class="filter-right">
+              <label class="checkbox-pill">
+                <input type="checkbox" id="ocrExcludeFourCheck" />
+                <span>不含數字 4</span>
+              </label>
+              <button type="button" id="ocrSendToBatchBtn" class="btn btn-primary btn-sm">送入批次篩選／匯出 CSV</button>
+              <button type="button" id="ocrCopyBtn" class="btn btn-secondary btn-sm">複製辨識清單</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>車牌號碼（點擊檢視）</th>
+                  <th>綜合評定</th>
+                  <th>81 數理（÷80 餘數）</th>
+                  <th>四碼數字相加</th>
+                  <th>來源檔案</th>
+                </tr>
+              </thead>
+              <tbody id="ocrTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         TAB 3: 批次選號篩選（監理服務網）
          ========================================================= -->
     <section id="tab-batch" class="tab-panel" role="tabpanel">
       <div class="batch-layout">
@@ -178,6 +320,7 @@
           <div class="batch-actions">
             <div class="batch-action-group">
               <button type="button" id="runBatchBtn" class="btn btn-primary">開始批次分析</button>
+              <button type="button" id="jumpToOcrBtn" class="btn btn-secondary">從相片／檔案匯入</button>
               <button type="button" id="loadSampleBtn" class="btn btn-secondary">載入監理站範例清單</button>
               <button type="button" id="clearBatchBtn" class="btn btn-secondary">清空</button>
             </div>
@@ -306,6 +449,7 @@
 
   <script src="data.js"></script>
   <script src="calculator.js"></script>
+  <script src="ocr.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -409,6 +409,142 @@
   }
 
   /**
+   * OCR 專用台灣車牌智慧擷取器
+   * 針對相片／截圖辨識常見誤差（中點 ·、空白、0/O、8/B、5/S、1/I/L）做安全校正，
+   * 並濾除電話、網址、日期、金額等非車牌雜訊。
+   */
+  function extractPlatesFromOcrText(rawText) {
+    if (!rawText || !String(rawText).trim()) return [];
+
+    const DIGIT_TO_LETTER = { '0': 'O', '1': 'I', '2': 'Z', '4': 'A', '5': 'S', '6': 'G', '8': 'B' };
+    const LETTER_TO_DIGIT = { O: '0', Q: '0', D: '0', I: '1', L: '1', Z: '2', S: '5', G: '6', B: '8' };
+
+    function fixToDigits(token) {
+      const realDigits = (token.match(/\d/g) || []).length;
+      if (realDigits < 2) return null;
+      let out = '';
+      for (const ch of token) {
+        if (/\d/.test(ch)) {
+          out += ch;
+        } else if (LETTER_TO_DIGIT[ch]) {
+          out += LETTER_TO_DIGIT[ch];
+        } else {
+          return null;
+        }
+      }
+      return /^\d{3,4}$/.test(out) ? out : null;
+    }
+
+    function fixToLetters(token, expectedLen) {
+      const realLetters = (token.match(/[A-Z]/g) || []).length;
+      const minLetters = expectedLen === 3 ? 2 : 2;
+      if (realLetters < minLetters) return null;
+      let out = '';
+      for (const ch of token) {
+        if (/[A-Z]/.test(ch)) {
+          out += ch;
+        } else if (expectedLen === 3 && DIGIT_TO_LETTER[ch]) {
+          out += DIGIT_TO_LETTER[ch];
+        } else {
+          return null;
+        }
+      }
+      return /^[A-Z]{2,3}$/.test(out) ? out : null;
+    }
+
+    // 清理網址、電話、日期、時間、金額與常見幣別／上下午雜訊
+    let sanitized = toHalfWidth(rawText)
+      .replace(/HTTPS?:\/\/\S+/gi, ' ')
+      .replace(/\b09\d{2}[-\s]?\d{3}[-\s]?\d{3}\b/g, ' ')
+      .replace(/\b0\d{1,2}[-\s]\d{3,4}[-\s]?\d{4}\b/g, ' ')
+      .replace(/(?:NT\$|NTD|TWD|USD|\$|新台幣)\s*\d{1,3}(?:,\d{3})*/gi, ' ')
+      .replace(/\d{1,3}(?:,\d{3})+\s*(?:元|NT|NTD|TWD)?\b/gi, ' ')
+      .replace(/\b\d{2,4}\/\d{1,2}\/\d{1,2}\b/g, ' ')
+      .replace(/\b\d{4}-\d{1,2}-\d{1,2}\b/g, ' ')
+      .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\b/gi, ' ')
+      .replace(/\b(?:NT|NTD|TWD|USD|AM|PM)\b/gi, ' ');
+
+    const seen = new Set();
+    const alphaPlates = [];
+
+    function addAlpha(candidate) {
+      const parsed = parsePlateInput(candidate);
+      if (parsed.valid && parsed.letters && !/^0+$/.test(parsed.digits) && !seen.has(parsed.normalized)) {
+        seen.add(parsed.normalized);
+        alphaPlates.push(parsed.normalized);
+      }
+    }
+
+    const lines = sanitized.split(/[\r\n,;，；、|]+/);
+
+    // 1. 優先偵測帶分隔符（- · • . _ ~ 或單一空白）的英數車牌（避免跨欄位多個空白誤拼）
+    const pairRegex = /\b([A-Z0-9]{2,4})(?:\s?[-·•._~=]\s?| )([A-Z0-9]{2,4})\b/g;
+    // 2. 緊連無分隔符的標準車牌（如 BQA8888, AB1234, 1234AB）
+    const tightRegex = /\b(?:([A-Z]{2,3})([0-9OQDIlLSGB]{4})|([0-9OQDIlLSGB]{4})([A-Z]{2}))\b/g;
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+
+      let match;
+      pairRegex.lastIndex = 0;
+      while ((match = pairRegex.exec(line)) !== null) {
+        const [, left, right] = match;
+
+        // 舊式英數混碼：A1-2345 或 2345-A1
+        if (/^[A-Z]\d$/.test(left) && right.length === 4) {
+          const d = fixToDigits(right);
+          if (d) { addAlpha(`${left}-${d}`); continue; }
+        }
+        if (left.length === 4 && /^[A-Z]\d$/.test(right)) {
+          const d = fixToDigits(left);
+          if (d) { addAlpha(`${d}-${right}`); continue; }
+        }
+
+        // 新式七碼 / 舊式六碼（英在前，數在後）：AAA-1234, AA-1234, AA-123
+        if ((left.length === 2 || left.length === 3) && (right.length === 3 || right.length === 4)) {
+          const l = fixToLetters(left, left.length);
+          const d = fixToDigits(right);
+          if (l && d && (l.length === 3 ? d.length === 4 : true)) {
+            addAlpha(`${l}-${d}`);
+            continue;
+          }
+        }
+
+        // 舊式六碼（數在前，英在後）：1234-AA, 123-AA
+        if ((left.length === 3 || left.length === 4) && right.length === 2) {
+          const d = fixToDigits(left);
+          const l = fixToLetters(right, 2);
+          if (d && l) {
+            addAlpha(`${d}-${l}`);
+            continue;
+          }
+        }
+      }
+
+      tightRegex.lastIndex = 0;
+      while ((match = tightRegex.exec(line)) !== null) {
+        const [, l1, d1, d2, l2] = match;
+        if (l1 && d1) {
+          const fixedD = fixToDigits(d1);
+          if (fixedD) addAlpha(`${l1}-${fixedD}`);
+        } else if (d2 && l2) {
+          const fixedD = fixToDigits(d2);
+          if (fixedD) addAlpha(`${fixedD}-${l2}`);
+        }
+      }
+    }
+
+    // 若已辨識出完整英數車牌，直接回傳以避免純數字雜訊（如年份、金額）干擾
+    if (alphaPlates.length > 0) {
+      return alphaPlates;
+    }
+
+    // 若畫面中沒有英數車牌（例如只裁切了四位數字特寫），退回擷取獨立四位數字
+    return extractBatchPlates(sanitized);
+  }
+
+  /**
    * 批次評估多筆車牌
    */
   function evaluateBatch(rawText, options = {}) {
@@ -426,6 +562,7 @@
     buildCombinedVerdict,
     evaluatePlate,
     extractBatchPlates,
+    extractPlatesFromOcrText,
     evaluateBatch
   };
 
